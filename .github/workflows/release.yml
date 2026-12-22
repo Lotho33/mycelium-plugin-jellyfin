@@ -1,0 +1,47 @@
+name: release
+
+# Push a tag vX.Y.Z (equal to `version` in manifest.yaml): tests, then a
+# GitHub release with jellyfin.zip attached. mycelium installs and updates
+# the plugin from that asset (Plugins → Install from address → this repo).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Tag matches manifest version
+        run: |
+          v=$(sed -nE 's/^version:[[:space:]]*"?([^"#[:space:]]+)"?.*/\1/p' manifest.yaml | head -1)
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME but manifest.yaml says version $v"; exit 1
+          fi
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: Lotho33/mycelium
+          path: .core
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: .core/go.mod
+          cache-dependency-path: .core/go.sum
+
+      - name: Tests
+        run: MYCELIUM_CORE="$PWD/.core" scripts/test.sh
+
+      - name: Zip
+        run: scripts/build-zip.py
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/jellyfin.zip \
+            --title "Jellyfin $GITHUB_REF_NAME" --generate-notes
