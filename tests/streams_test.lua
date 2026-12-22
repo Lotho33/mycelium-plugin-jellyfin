@@ -1,4 +1,4 @@
--- Run: scripts/test.sh  (or: go run ./cmd/plugintest -plugin <this repo> -set jellyfin_url=http://jf.test -set jellyfin_api_key=K tests/streams_test.lua)
+-- Run: scripts/test.sh
 plugintest.route("/Users$", mycelium.json.stringify({ { Id = "u1", Policy = { IsAdministrator = true } } }))
 plugintest.route("/Users/u1/Items/abc", mycelium.json.stringify({
   Id = "abc", Container = "mkv",
@@ -17,12 +17,17 @@ plugintest.route("/Users/u1/Items/abc", mycelium.json.stringify({
   } },
 }))
 
+-- Originale (lingua dell'audio predefinito) + una conversione per lingua,
+-- senza codec e senza il commento.
 local s = get_streams({ media_id = "abc" })
-check(#s == 4, "file intero + 3 tracce audio, non " .. #s)
-check(s[1].id == "abc:jf" and s[1].label == "File intero · Inglese", "file intero con la lingua del suo audio: " .. s[1].label)
-check(s[2].id == "abc:jfhls:a1" and s[2].label == "Inglese · DTS 5.1", "traccia predefinita per prima: " .. s[2].label)
-check(s[3].id == "abc:jfhls:a2" and s[3].label == "Italiano · AC3 5.1", "italiano: " .. s[3].label)
-check(s[4].label == "Inglese · AAC stereo · Commento del regista", "commento: " .. s[4].label)
+check(#s == 3, "originale + 2 lingue, non " .. #s)
+check(s[1].id == "abc:jf" and s[1].label == "Originale · Inglese", "originale: " .. s[1].label)
+check(s[1].quality == "Qualità piena · EN, IT", "lingue del file nella qualità: " .. s[1].quality)
+check(s[2].id == "abc:jfhls:a1" and s[2].label == "Convertito · Inglese", "predefinita per prima: " .. s[2].label)
+check(s[3].id == "abc:jfhls:a2" and s[3].label == "Convertito · Italiano", "italiano: " .. s[3].label)
+for _, x in ipairs(s) do
+  check(not x.label:find("DTS") and not x.label:find("AC3") and not x.label:find("Commento"), "niente codec: " .. x.label)
+end
 
 -- Audio italiano: forzati italiani predefiniti, PGS escluso, italiano prima.
 local r = resolve_stream({ stream_id = "abc:jfhls:a2" })
@@ -37,9 +42,22 @@ check(r.subtitles[1].lang == "it" and r.subtitles[1].url:find("/Videos/abc/ms1/S
 r = resolve_stream({ stream_id = "abc:jfhls:a1" })
 check(r.subtitles[1].default == true and r.subtitles[1].name == "Italiano", "italiani con audio straniero")
 
--- Id delle versioni precedenti e file intero.
+-- Id delle versioni precedenti e file originale.
 r = resolve_stream({ stream_id = "abc:jfhls" })
 check(r.url:find("master.m3u8", 1, true) and not r.url:find("AudioStreamIndex", 1, true), "vecchio id: audio predefinito")
 r = resolve_stream({ stream_id = "abc:jf" })
-check(r.url:find("/Videos/abc/stream.mkv?static=true", 1, true) and not r.proxy, "file intero diretto")
+check(r.url:find("/Videos/abc/stream.mkv?static=true", 1, true) and not r.proxy, "file originale diretto")
 check(jf_item_id("abc:jfhls:a2") == "abc" and jf_item_id("abc:jf") == "abc", "id dell'item dallo stream")
+
+-- Una sola lingua: originale senza elenco lingue, una conversione.
+plugintest.route("/Users/u1/Items/one", mycelium.json.stringify({
+  Id = "one", MediaSources = { { Id = "m", Container = "mp4", MediaStreams = {
+    { Type = "Audio", Index = 1, Language = "ita", Codec = "aac", IsDefault = true } } } },
+}))
+s = get_streams({ media_id = "one" })
+check(#s == 2 and s[1].label == "Originale · Italiano" and s[1].quality == "Qualità piena", "una lingua: " .. s[1].label .. " / " .. s[1].quality)
+
+-- Server giù: errore leggibile, non una lista vuota.
+plugintest.route("/Users/u1/Items/down", { status = 502, body = "" })
+local none, err = get_streams({ media_id = "down" })
+check(none == nil and type(err) == "string" and err ~= "", "errore se Jellyfin non risponde")

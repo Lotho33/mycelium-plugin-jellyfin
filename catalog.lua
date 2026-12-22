@@ -68,6 +68,7 @@ function map_item(item)
       media_type    = "series",
       poster_url    = jf_poster_url(item.Id),
       season_number = item.IndexNumber or 0,
+      episode_count = tonumber(item.ChildCount) or nil,
       show_id       = item.SeriesId or "",
       parent_id     = item.SeriesId or "",
       is_dir        = true,
@@ -96,11 +97,17 @@ end
 -- browse per capire su cosa si sta navigando (Series vs Season) prima di
 -- decidere quale sotto-endpoint chiamare.
 function fetch_item(item_id)
-  local uid = jf_user_id()
-  local url = string.format("%s/Users/%s/Items/%s", jf_base(), uid, item_id)
-  local resp = mycelium.network.get(url, jf_headers())
-  if resp.status_code ~= 200 then return nil end
-  local data, err = mycelium.json.parse(resp.body)
-  if err or not data then return nil end
-  return data
+  return jf_json(string.format("/Users/%s/Items/%s", jf_user_id(), item_id))
+end
+
+-- jf_trailer_url(item) → link YouTube del trailer, "" se non c'è.
+-- RemoteTrailers sono i trailer che Jellyfin prende dai metadati (TMDB):
+-- Pileus apre lo stesso formato dei plugin vix (youtube.com/watch?v=…).
+function jf_trailer_url(item)
+  for _, t in ipairs(type(item.RemoteTrailers) == "table" and item.RemoteTrailers or {}) do
+    local u = tostring(t.Url or "")
+    local key = u:match("[?&]v=([%w_-]+)") or u:match("youtu%.be/([%w_-]+)") or u:match("youtube%.com/embed/([%w_-]+)")
+    if key then return "https://www.youtube.com/watch?v=" .. key end
+  end
+  return ""
 end

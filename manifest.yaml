@@ -1,7 +1,7 @@
 id: "jellyfin"
 name: "Jellyfin"
 icon: icon.svg
-version: "1.0.6"
+version: "1.1.0"
 author: "dev"
 description: "Libreria personale da un server Jellyfin (API key ufficiale, nessuno scraping)"
 direct_egress: true # server sulla LAN dell'operatore: uscita diretta, mai via VPN

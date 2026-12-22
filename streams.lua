@@ -1,13 +1,13 @@
 -- streams.lua — sorgenti e resolve del plugin jellyfin
 --
 -- id degli stream:
---   <item>:jf            file intero, nessuna conversione (direct play)
+--   <item>:jf            file originale, nessuna conversione (direct play)
 --   <item>:jfhls:a<N>    conversione HLS di Jellyfin con la traccia audio
 --                        di indice N (MediaStreams[].Index)
 --   <item>:jfhls         come sopra con l'audio predefinito (id delle
 --                        versioni ≤ 1.0.5, ancora nei Continua a guardare)
 --
--- Perché una sorgente per traccia audio: sulle TV/telefoni Android il player
+-- Perché una conversione per lingua: sulle TV/telefoni Android Pileus
 -- sceglie audio e sottotitoli solo fra le tracce della playlist HLS. Il file
 -- intero non ne espone nessuna, e la conversione di Jellyfin porta una sola
 -- traccia audio: l'unico modo di scegliere la lingua è chiederla a Jellyfin
@@ -28,11 +28,6 @@ local LANGS = {
   chi = { "Cinese", "zh" },     zho = { "Cinese", "zh" },   dut = { "Olandese", "nl" },
   nld = { "Olandese", "nl" },   pol = { "Polacco", "pl" },  swe = { "Svedese", "sv" },
   hin = { "Hindi", "hi" },      ara = { "Arabo", "ar" },    tur = { "Turco", "tr" },
-}
-
-local CODECS = {
-  ac3 = "AC3", eac3 = "E-AC3", dts = "DTS", truehd = "TrueHD", aac = "AAC",
-  mp3 = "MP3", flac = "FLAC", opus = "Opus", vorbis = "Vorbis", pcm_s16le = "PCM",
 }
 
 local function lang_name(code, fallback)
@@ -86,51 +81,82 @@ local function audio_tracks(ms)
   return out
 end
 
--- "Italiano · AC3 5.1", "Inglese · DTS 5.1 · Commento"
-local function audio_label(s, n)
-  local parts = { lang_name(s.Language, "Audio " .. n) }
-  local codec = CODECS[string.lower(s.Codec or "")] or string.upper(s.Codec or "")
-  local layout = s.ChannelLayout or ""
-  if layout == "" and tonumber(s.Channels) then
-    local ch = tonumber(s.Channels)
-    layout = ch == 6 and "5.1" or (ch == 8 and "7.1" or (ch == 2 and "stereo" or (ch == 1 and "mono" or tostring(ch) .. "ch")))
-  end
-  local tech = (codec .. " " .. layout):gsub("^%s+", ""):gsub("%s+$", "")
-  if tech ~= "" then parts[#parts + 1] = tech end
-  local title = s.Title or ""
-  -- Il titolo della traccia solo se dice qualcosa in più (commento, AD…).
-  if title ~= "" and not title:lower():find((s.Language or "~~"):lower(), 1, true)
-      and not title:lower():find(codec:lower(), 1, true) and #title <= 30 then
-    parts[#parts + 1] = title
-  end
-  return table.concat(parts, " · ")
+-- Sorgenti di un titolo:
+--   1. "Originale · <lingua dell'audio predefinito>": il file com'è, qualità
+--      piena. Le altre lingue del file stanno nel campo qualità
+--      ("Qualità piena · ITA, ENG"), non nell'etichetta: Pileus sceglie da
+--      solo la prima sorgente la cui etichetta è nella lingua preferita del
+--      profilo, e un "Originale · Inglese, Italiano" verrebbe preso per
+--      italiano anche se parte in inglese.
+--   2. "Convertito · <lingua>": una conversione HLS di Jellyfin per ogni
+--      lingua audio (non per ogni traccia: i commenti e i doppioni della
+--      stessa lingua restano fuori). Serve per cambiare lingua dove il
+--      player non lo sa fare sul file intero e per i dispositivi che non
+--      decodificano il video originale.
+-- Niente codec nelle etichette: non aiutano a scegliere.
+
+-- Tracce da proporre: una per lingua, nell'ordine predefinita → indice.
+-- Per ogni lingua vince la traccia predefinita, poi una che non sia un
+-- commento, poi quella con l'indice più basso.
+local function is_commentary(s)
+  local t = string.lower(s.Title or "")
+  return t:find("comment", 1, true) or t:find("director", 1, true) or t:find("regist", 1, true)
 end
 
--- Il file intero porta nell'etichetta la lingua del suo audio predefinito
--- ("File intero · Italiano"): Pileus sceglie da solo la prima sorgente nella
--- lingua preferita del profilo, quindi un file già in italiano parte in
--- qualità piena e uno in inglese passa alla conversione con l'audio italiano.
-function get_streams(args)
-  local media_id = jf_item_id(args.media_id)
-  local tracks = audio_tracks(jf_media(media_id))
-  -- La traccia predefinita del file per prima, poi le altre nel loro ordine.
+local function language_tracks(tracks)
   table.sort(tracks, function(a, b)
     if (a.IsDefault == true) ~= (b.IsDefault == true) then return a.IsDefault == true end
     return a.Index < b.Index
   end)
-  local whole = "File intero"
-  local default_lang = tracks[1] and lang_name(tracks[1].Language, nil)
-  if default_lang then whole = whole .. " · " .. default_lang end
-  local out = {
-    { id = media_id .. ":jf", label = whole, quality = "Qualità piena", is_live = false },
-  }
-  if #tracks == 0 then
+  local by_lang, order = {}, {}
+  for _, s in ipairs(tracks) do
+    local lang = string.lower(s.Language or "")
+    if lang == "" or lang == "und" then lang = "und:" .. s.Index end
+    local cur = by_lang[lang]
+    if not cur then
+      by_lang[lang] = s
+      order[#order + 1] = lang
+    elseif is_commentary(cur) and not is_commentary(s) and cur.IsDefault ~= true then
+      by_lang[lang] = s
+    end
+  end
+  local out = {}
+  for _, l in ipairs(order) do out[#out + 1] = by_lang[l] end
+  return out
+end
+
+local function short_lang(s, n)
+  local code = string.lower(s.Language or "")
+  if code == "" or code == "und" then return "Audio " .. n end
+  local iso1 = lang_iso1(code)
+  return string.upper(iso1 ~= "" and iso1 or code)
+end
+
+function get_streams(args)
+  local media_id = jf_item_id(args.media_id)
+  if media_id == "" then return {} end
+  local ms = jf_media(media_id)
+  if not ms then return nil, "Jellyfin non risponde: titolo non disponibile" end
+  local langs = language_tracks(audio_tracks(ms))
+
+  local whole = "Originale"
+  local first = langs[1] and lang_name(langs[1].Language, nil)
+  if first then whole = whole .. " · " .. first end
+  local quality = "Qualità piena"
+  if #langs > 1 then
+    local codes = {}
+    for n, s in ipairs(langs) do codes[#codes + 1] = short_lang(s, n) end
+    quality = quality .. " · " .. table.concat(codes, ", ")
+  end
+  local out = { { id = media_id .. ":jf", label = whole, quality = quality, is_live = false } }
+
+  if #langs == 0 then
     out[#out + 1] = { id = media_id .. ":jfhls", label = "Convertito", quality = "1080p", is_live = false }
     return out
   end
   local seen = {}
-  for n, s in ipairs(tracks) do
-    local label = audio_label(s, n)
+  for n, s in ipairs(langs) do
+    local label = "Convertito · " .. lang_name(s.Language, "Audio " .. n)
     if seen[label] then label = label .. " (" .. n .. ")" end
     seen[label] = true
     out[#out + 1] = {

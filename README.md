@@ -29,17 +29,34 @@ Then, in the plugin's settings:
 
 For each title the plugin offers:
 
-- **File intero · \<language\>**: the original file, untouched (full quality,
-  every codec your player supports). The label carries the language of the
-  file's default audio track.
-- **One conversion per audio track** (`Italiano · AC3 5.1`, `Inglese · DTS
-  5.1`…): Jellyfin's HLS conversion (H.264 + AAC stereo, up to 1080p) with that
-  audio track. Android TVs and phones only switch audio between the tracks of
-  an HLS playlist, so picking a language means asking Jellyfin for it. Text
-  subtitles of the file (up to 4) are added to the playlist by Mycelium's
-  proxy; image subtitles (PGS, VobSub) are not.
+- **Originale · \<language\>**: the original file, untouched (full quality,
+  every codec your player supports). The label names the language of the
+  file's default audio track; the other languages of the file are listed in
+  the quality field (`Qualità piena · IT, EN`).
+- **Convertito · \<language\>**, one per audio language: Jellyfin's HLS
+  conversion (H.264 + AAC stereo, up to 1080p) with that language. Android
+  TVs and phones only switch audio between the tracks of an HLS playlist, so
+  this is how you pick another language there, and the fallback for devices
+  that can't decode the original video. Text subtitles of the file (up to 4)
+  are added to the playlist by Mycelium's proxy; image subtitles (PGS,
+  VobSub) are not.
 
-Players pick the first source in the profile's preferred language.
+Players pick the first source in the profile's preferred language. Titles
+with a trailer in Jellyfin's metadata show it in the details page.
+
+### Behind a reverse proxy
+
+Seeking in the original file needs range requests to reach Jellyfin
+untouched. With nginx (Nginx Proxy Manager: the host's *Advanced* tab) add:
+
+```nginx
+proxy_buffering off;
+proxy_request_buffering off;
+proxy_max_temp_file_size 0;
+```
+
+Without it nginx buffers the file to disk: seeking far ahead hangs and
+playback stalls after a few seconds.
 
 ## Development
 

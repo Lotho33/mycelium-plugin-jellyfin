@@ -52,21 +52,8 @@ end
 -- jf_genre_items(genre, page) — usato da get_catalog per i cataloghi "genre::*".
 -- Recursive=true: attraversa entrambe le librerie (film e serie) in un colpo solo.
 function jf_genre_items(genre, page)
-  local uid = jf_user_id()
-  local page_size = 25
-  local start = (page - 1) * page_size
-  local url = string.format(
-    "%s/Users/%s/Items?Genres=%s&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated&SortOrder=Descending&Fields=%s&StartIndex=%d&Limit=%d",
-    jf_base(), uid, jf_url_encode(genre), FIELDS, start, page_size)
-  local resp = mycelium.network.get(url, jf_headers())
-  if resp.status_code ~= 200 then return {} end
-  local data, err = mycelium.json.parse(resp.body)
-  if err or not data or not data.Items then return {} end
-
-  local items = {}
-  for _, it in ipairs(data.Items) do
-    local m = map_item(it)
-    if m then table.insert(items, m) end
-  end
-  return items
+  local start = (page - 1) * PAGE_SIZE
+  return jf_items(string.format(
+    "/Users/%s/Items?Genres=%s&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated&SortOrder=Descending&Fields=%s&StartIndex=%d&Limit=%d",
+    jf_user_id(), jf_url_encode(genre), FIELDS, start, PAGE_SIZE), start)
 end

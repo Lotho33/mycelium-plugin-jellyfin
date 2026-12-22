@@ -46,54 +46,60 @@ end
 
 function get_catalog(args)
   local cid = args.catalog_id or "latest"
+  local page = tonumber(args.page) or 1
 
   if string.sub(cid, 1, 7) == "genre::" then
-    return jf_genre_items(string.sub(cid, 8), args.page or 1)
+    return jf_genre_items(string.sub(cid, 8), page)
   end
-  if cid ~= "latest" then return {} end
+  if cid ~= "latest" then return { items = {}, has_more = false } end
+  -- /Items/Latest non è paginato: una pagina sola.
+  if page > 1 then return { items = {}, has_more = false } end
 
-  local uid = jf_user_id()
-  local url = string.format(
-    "%s/Users/%s/Items/Latest?Limit=25&Fields=Overview,Genres,CommunityRating,ProductionYear,BackdropImageTags,OfficialRating",
-    jf_base(), uid)
-  local resp = mycelium.network.get(url, jf_headers())
-  if resp.status_code ~= 200 then return {} end
-  local data, err = mycelium.json.parse(resp.body)
-  if err or type(data) ~= "table" then return {} end
-
+  local data, err = jf_json(string.format(
+    "/Users/%s/Items/Latest?Limit=25&Fields=Overview,Genres,CommunityRating,ProductionYear,BackdropImageTags,OfficialRating",
+    jf_user_id()))
+  if not data then return nil, err end
   local items = {}
   for _, it in ipairs(data) do
     local m = map_item(it)
     if m then table.insert(items, m) end
   end
-  return items
+  return { items = items, has_more = false }
+end
+
+-- Cartelle (librerie, stagioni, episodi) = una pagina sola; i titoli di una
+-- libreria sono paginati (jf_library_items porta has_more).
+local function one_page(items, err)
+  if not items then return nil, err end
+  return { items = items, has_more = false }
 end
 
 function browse(args)
   local dir_id = args.directory_id or "__browser__"
-  local page   = args.page or 1
+  local page   = tonumber(args.page) or 1
 
   if dir_id == "__browser__" then
-    local libs = {}
-    for _, l in ipairs(jf_libraries()) do
-      table.insert(libs, { id = "lib_" .. l.id, title = l.title, is_dir = true })
+    local libs, err = jf_libraries()
+    if not libs then return nil, err end
+    local out = {}
+    for _, l in ipairs(libs) do
+      table.insert(out, { id = "lib_" .. l.id, title = l.title, is_dir = true })
     end
-    return libs
+    return one_page(out)
   elseif string.sub(dir_id, 1, 4) == "lib_" then
-    local lib_id = string.sub(dir_id, 5)
-    return jf_library_items(lib_id, page)
+    return jf_library_items(string.sub(dir_id, 5), page)
   end
 
   -- dir_id è un Id Jellyfin "grezzo": può essere una Series (→ stagioni) o
   -- una Season (→ episodi) — un fetch dell'item decide quale.
-  local item = fetch_item(dir_id)
-  if not item then return {} end
+  local item, err = fetch_item(dir_id)
+  if not item then return nil, err end
   if item.Type == "Series" then
-    return jf_seasons(dir_id)
+    return one_page(jf_seasons(dir_id))
   elseif item.Type == "Season" then
-    return jf_episodes(item.SeriesId, dir_id)
+    return one_page(jf_episodes(item.SeriesId, dir_id))
   end
-  return {}
+  return one_page({})
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -102,28 +108,12 @@ end
 
 function search_items(args)
   local query = args.query or ""
-  local page  = args.page or 1
-  if query == "" then return {} end
-
-  local uid = jf_user_id()
-  local page_size = 25
-  local start = (page - 1) * page_size
-  local encoded = string.gsub(query, " ", "%%20")
-  local url = string.format(
-    "%s/Users/%s/Items?searchTerm=%s&Recursive=true&IncludeItemTypes=Movie,Series&Fields=Overview,Genres,CommunityRating,ProductionYear,BackdropImageTags,OfficialRating&StartIndex=%d&Limit=%d",
-    jf_base(), uid, encoded, start, page_size)
-  local resp = mycelium.network.get(url, jf_headers())
-  if resp.status_code ~= 200 then return {} end
-  local data, err = mycelium.json.parse(resp.body)
-  if err or not data or not data.Items then return {} end
-
-  local items = {}
-  for _, it in ipairs(data.Items) do
-    local m = map_item(it)
-    if m then table.insert(items, m) end
-  end
-  local total = data.TotalRecordCount or #items
-  return { items = items, has_more = (start + #items) < total }
+  local page  = tonumber(args.page) or 1
+  if query == "" then return { items = {}, has_more = false } end
+  local start = (page - 1) * PAGE_SIZE
+  return jf_items(string.format(
+    "/Users/%s/Items?searchTerm=%s&Recursive=true&IncludeItemTypes=Movie,Series&Fields=Overview,Genres,CommunityRating,ProductionYear,BackdropImageTags,OfficialRating&StartIndex=%d&Limit=%d",
+    jf_user_id(), jf_url_encode(query), start, PAGE_SIZE), start)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -148,9 +138,11 @@ function get_details(args)
   if not item then return nil end
   local mapped = map_item(item)
   if not mapped then return nil end
+  local trailer = jf_trailer_url(item)
+  if trailer ~= "" then mapped.trailer_url = trailer end
 
   if item.Type == "Series" then
-    local seasons = jf_seasons(media_id)
+    local seasons = jf_seasons(media_id) or {}
     mapped.seasons = {}
     for _, s in ipairs(seasons) do
       table.insert(mapped.seasons, {
@@ -160,7 +152,7 @@ function get_details(args)
         id            = s.id,
         poster_url    = s.poster_url,
         year          = s.year,
-        episode_count = 0,
+        episode_count = s.episode_count or 0,
         overview      = "",
         air_date      = "",
       })
