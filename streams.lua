@@ -43,7 +43,7 @@ end
 -- jf_media(item_id) → MediaSource principale (con MediaStreams) | nil.
 -- In cache 10 minuti: get_streams e resolve lo chiedono a pochi secondi.
 local function jf_media(item_id)
-  local key = "jf:media:" .. item_id
+  local key = "jf:media:v2:" .. item_id
   local cached, found = mycelium.cache.get(key)
   if found and cached ~= "" then
     local t = mycelium.json.parse(cached)
@@ -60,7 +60,9 @@ local function jf_media(item_id)
   end
   local slim = { Id = ms.Id or item_id, Container = ms.Container or data.Container or "", MediaStreams = {} }
   for _, s in ipairs(type(ms.MediaStreams) == "table" and ms.MediaStreams or {}) do
-    if s.Type == "Audio" or s.Type == "Subtitle" then
+    if s.Type == "Video" and not slim.Video then
+      slim.Video = { Width = s.Width, Height = s.Height, VideoRangeType = s.VideoRangeType, VideoRange = s.VideoRange }
+    elseif s.Type == "Audio" or s.Type == "Subtitle" then
       slim.MediaStreams[#slim.MediaStreams + 1] = {
         Type = s.Type, Index = s.Index, Language = s.Language, Title = s.Title,
         Codec = s.Codec, Channels = s.Channels, ChannelLayout = s.ChannelLayout,
@@ -71,6 +73,25 @@ local function jf_media(item_id)
   end
   mycelium.cache.set(key, mycelium.json.stringify(slim), 600)
   return slim
+end
+
+-- "2160p HDR", "1080p": dalla larghezza, così un 1920×800 (2.40:1) resta
+-- 1080p e non diventa "800p".
+local function video_quality(ms)
+  local v = ms and ms.Video
+  if type(v) ~= "table" then return "Qualità originale" end
+  local w, h = tonumber(v.Width) or 0, tonumber(v.Height) or 0
+  local res
+  if w >= 3200 or h >= 1800 then res = "2160p"
+  elseif w >= 1800 or h >= 1000 then res = "1080p"
+  elseif w >= 1200 or h >= 700 then res = "720p"
+  elseif h > 0 then res = h .. "p" end
+  if not res then return "Qualità originale" end
+  local range = tostring(v.VideoRangeType or v.VideoRange or "")
+  if range:find("DOVI", 1, true) then res = res .. " Dolby Vision"
+  elseif range == "HDR10Plus" then res = res .. " HDR10+"
+  elseif range == "HDR10" or range == "HDR" or range == "HLG" then res = res .. " " .. (range == "HLG" and "HLG" or "HDR") end
+  return res
 end
 
 local function audio_tracks(ms)
@@ -118,7 +139,7 @@ function get_streams(args)
   if not ms then return nil, "Jellyfin non risponde: titolo non disponibile" end
   local langs = language_tracks(audio_tracks(ms))
   if #langs == 0 then
-    return { { id = media_id .. ":jfhls", label = "Originale", quality = "Qualità originale", is_live = false } }
+    return { { id = media_id .. ":jfhls", label = "Originale", quality = video_quality(ms), is_live = false } }
   end
   local out, seen = {}, {}
   for n, s in ipairs(langs) do
@@ -127,7 +148,7 @@ function get_streams(args)
     seen[label] = true
     out[#out + 1] = {
       id = string.format("%s:jfhls:a%d", media_id, s.Index),
-      label = label, quality = "Qualità originale", is_live = false,
+      label = label, quality = video_quality(ms), is_live = false,
     }
   end
   return out
@@ -151,6 +172,10 @@ local function default_subtitle(ms, audio_lang)
   return best and best.Index or nil
 end
 
+-- Tetto del bitrate chiesto a Jellyfin: sopra qualunque Blu-ray UHD, quindi
+-- il file viene sempre copiato e mai ridotto.
+MAX_BITRATE = 200000000
+
 local function hls_url(item_id, ms, audio_index, sub_index)
   -- Un id per sessione anche come DeviceId: Jellyfin ferma le conversioni
   -- precedenti dello stesso dispositivo, e due persone sullo stesso titolo
@@ -160,6 +185,13 @@ local function hls_url(item_id, ms, audio_index, sub_index)
     "%s/Videos/%s/master.m3u8?ApiKey=%s&MediaSourceId=%s&DeviceId=%s&PlaySessionId=%s"
       .. "&VideoCodec=hevc,h264&AudioCodec=aac,ac3,eac3,mp3"
       .. "&AllowVideoStreamCopy=true&AllowAudioStreamCopy=true"
+      -- Senza un bitrate Jellyfin ne assume uno minimo: dichiarava 256 kbit/s
+      -- e, quando doveva convertire, scalava un 4K a 416×234.
+      .. "&VideoBitrate=" .. MAX_BITRATE .. "&MaxStreamingBitrate=" .. MAX_BITRATE
+      .. "&TranscodingMaxAudioChannels=6"
+      -- HDR copiato com'è: senza, Jellyfin converte ogni HDR in SDR (tone
+      -- mapping), il lavoro più pesante che possa fare.
+      .. "&hevc-videorangetype=SDR,HDR10,HDR10Plus,HLG,DOVIWithHDR10,DOVIWithHLG,DOVIWithSDR"
       .. "&SegmentContainer=mp4&BreakOnNonKeyFrames=false&SubtitleMethod=Hls",
     jf_base(), item_id, jf_key(), (ms and ms.Id) or item_id, session, session)
   if audio_index then url = url .. "&AudioStreamIndex=" .. audio_index end
