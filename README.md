@@ -27,27 +27,24 @@ Then, in the plugin's settings:
 
 ## How playback works
 
-For each title the plugin offers:
+One source per audio language of the file (`Italiano`, `Inglese`…), all in
+original quality. Jellyfin repackages the file as HLS with that audio track,
+copying video and audio as they are (HEVC/H.264, AAC/AC3/E-AC3/MP3): nothing
+is re-encoded unless a codec is outside that list, and then Jellyfin converts
+just that one. Text subtitles of the file are in the playlist; Italian ones
+are on by default with a foreign-language audio, forced Italian ones with
+Italian audio.
 
-- **Originale · \<language\>**: the original file, untouched (full quality,
-  every codec your player supports). The label names the language of the
-  file's default audio track; the other languages of the file are listed in
-  the quality field (`Qualità piena · IT, EN`).
-- **Convertito · \<language\>**, one per audio language: Jellyfin's HLS
-  conversion (H.264 + AAC stereo, up to 1080p) with that language. Android
-  TVs and phones only switch audio between the tracks of an HLS playlist, so
-  this is how you pick another language there, and the fallback for devices
-  that can't decode the original video. Text subtitles of the file (up to 4)
-  are added to the playlist by Mycelium's proxy; image subtitles (PGS,
-  VobSub) are not.
-
-Players pick the first source in the profile's preferred language. Titles
-with a trailer in Jellyfin's metadata show it in the details page.
+The player talks to Jellyfin directly: Mycelium only hands it the address,
+nothing goes through Mycelium's proxy or relay. Players pick the source in
+the profile's preferred language. Titles with a trailer in Jellyfin's
+metadata show it in the details page.
 
 ### Behind a reverse proxy
 
-Seeking in the original file needs range requests to reach Jellyfin
-untouched. With nginx (Nginx Proxy Manager: the host's *Advanced* tab) add:
+Playback works through a reverse proxy as it is. For Jellyfin's own apps
+(and any client playing the whole file) nginx should pass range requests
+untouched. With Nginx Proxy Manager, in the host's *Advanced* tab:
 
 ```nginx
 proxy_buffering off;
@@ -55,8 +52,8 @@ proxy_request_buffering off;
 proxy_max_temp_file_size 0;
 ```
 
-Without it nginx buffers the file to disk: seeking far ahead hangs and
-playback stalls after a few seconds.
+Without it nginx buffers the file to disk: seeking far ahead in a whole
+file hangs and playback stalls after a few seconds.
 
 ## Development
 
