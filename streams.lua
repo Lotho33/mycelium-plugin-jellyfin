@@ -61,7 +61,8 @@ local function jf_media(item_id)
   local slim = { Id = ms.Id or item_id, Container = ms.Container or data.Container or "", MediaStreams = {} }
   for _, s in ipairs(type(ms.MediaStreams) == "table" and ms.MediaStreams or {}) do
     if s.Type == "Video" and not slim.Video then
-      slim.Video = { Width = s.Width, Height = s.Height, VideoRangeType = s.VideoRangeType, VideoRange = s.VideoRange }
+      slim.Video = { Width = s.Width, Height = s.Height, VideoRangeType = s.VideoRangeType,
+        VideoRange = s.VideoRange, Codec = s.Codec }
     elseif s.Type == "Audio" or s.Type == "Subtitle" then
       slim.MediaStreams[#slim.MediaStreams + 1] = {
         Type = s.Type, Index = s.Index, Language = s.Language, Title = s.Title,
@@ -92,6 +93,78 @@ local function video_quality(ms)
   elseif range == "HDR10Plus" then res = res .. " HDR10+"
   elseif range == "HDR10" or range == "HDR" or range == "HLG" then res = res .. " " .. (range == "HLG" and "HLG" or "HDR") end
   return res
+end
+
+-- Altezza "nominale" del video (2160/1080/720…) dalla larghezza, come
+-- video_quality.
+local function nominal_height(v)
+  local w, h = tonumber(v.Width) or 0, tonumber(v.Height) or 0
+  if w >= 3200 or h >= 1800 then return 2160 end
+  if w >= 1800 or h >= 1000 then return 1080 end
+  if w >= 1200 or h >= 700 then return 720 end
+  return h
+end
+
+local function is_hdr(v)
+  local r = tostring(v.VideoRangeType or v.VideoRange or "")
+  return r ~= "" and r ~= "SDR" and r ~= "Unknown"
+end
+
+-- stream_plan(ms) → come chiedere il video a Jellyfin per QUESTO dispositivo:
+--   { bitrate, codecs, ranges, max_height, channels, note }
+-- In casa, a un dispositivo che dice cosa sa riprodurre (jf_caps), il file
+-- va copiato solo se lo regge: HDR solo su schermi HDR, HEVC solo con il
+-- decoder hardware, mai più alto dello schermo. Altrimenti Jellyfin lo
+-- ricodifica su misura (tone mapping HDR→SDR, scala, H.264). Fuori casa in
+-- più il tetto di bitrate. note: cosa cambia rispetto al file, per
+-- l'etichetta ("" = copiato com'è).
+function stream_plan(ms)
+  local v = type(ms) == "table" and type(ms.Video) == "table" and ms.Video or {}
+  local caps = jf_caps()
+  local limit = jf_remote_max_bps()
+  if limit == 0 then limit = jf_home_max_bps() end
+  local plan = {
+    bitrate = limit > 0 and limit or MAX_BITRATE,
+    codecs = limit > 0 and "h264,hevc" or "hevc,h264",
+    ranges = "SDR,HDR10,HDR10Plus,HLG,DOVIWithHDR10,DOVIWithHLG,DOVIWithSDR",
+    max_height = nil,
+    channels = limit > 0 and 2 or 6,
+  }
+  local changes = {}
+  if caps then
+    local src_h = nominal_height(v)
+    local cap_h = tonumber(caps.max_height) or 0
+    if cap_h > 0 then
+      plan.max_height = cap_h
+      if src_h > cap_h + 100 then changes[#changes + 1] = (cap_h >= 2000 and "2160p" or cap_h >= 1000 and "1080p" or cap_h .. "p") end
+    end
+    if not caps.hevc then
+      plan.codecs = "h264"
+      if string.lower(tostring(v.Codec or "")) == "hevc" and #changes == 0 then changes[#changes + 1] = "H.264" end
+    end
+    if not caps.hdr then
+      plan.ranges = "SDR"
+      if is_hdr(v) then changes[#changes + 1] = "SDR" end
+    end
+  end
+  local note = ""
+  if #changes > 0 then
+    note = "per questo schermo " .. table.concat(changes, " ")
+    -- Ricodifica su misura senza un tetto: un bitrate da Blu-ray per la
+    -- risoluzione d'arrivo, non i 200 Mbit/s pensati per la copia.
+    if limit == 0 then
+      local out_h = nominal_height(v)
+      local cap_h = tonumber(caps.max_height) or 0
+      if cap_h > 0 and cap_h < out_h then out_h = cap_h end
+      plan.bitrate = out_h >= 2000 and 40000000 or out_h >= 1000 and 20000000 or 8000000
+    end
+  end
+  if limit > 0 then
+    local where = jf_client_remote() and "fuori casa " or ""
+    note = (note ~= "" and note .. " · " or "") .. string.format("%smax %g Mbit/s", where, limit / 1000000)
+  end
+  plan.note = note
+  return plan
 end
 
 local function audio_tracks(ms)
@@ -142,10 +215,8 @@ function get_streams(args)
     return { { id = media_id .. ":jfhls", label = "Originale", quality = video_quality(ms), is_live = false } }
   end
   local quality = video_quality(ms)
-  local limit = jf_remote_max_bps()
-  if limit > 0 then
-    quality = quality .. string.format(" · fuori casa max %g Mbit/s", limit / 1000000)
-  end
+  local note = stream_plan(ms).note
+  if note ~= "" then quality = quality .. " · " .. note end
   local out, seen = {}, {}
   for n, s in ipairs(langs) do
     local label = lang_name(s.Language, "Audio " .. n)
@@ -186,26 +257,24 @@ local function hls_url(item_id, ms, audio_index, sub_index)
   -- precedenti dello stesso dispositivo, e due persone sullo stesso titolo
   -- non devono interrompersi a vicenda.
   local session = string.format("pileus-%s-%d-%d", item_id, os.time(), math.random(100000, 999999))
-  -- Fuori casa con un tetto (remote_max_mbps): un file sotto il tetto resta
-  -- copiato, uno sopra Jellyfin lo ricodifica in H.264 (primo della lista)
-  -- con audio stereo. In casa nessun tetto pratico.
-  local limit = jf_remote_max_bps()
-  local bitrate = limit > 0 and limit or MAX_BITRATE
-  local codecs = limit > 0 and "h264,hevc" or "hevc,h264"
-  local channels = limit > 0 and 2 or 6
+  -- Cosa chiedere a Jellyfin per questo dispositivo (stream_plan): con un
+  -- tetto di bitrate un file sotto il tetto resta copiato, uno sopra viene
+  -- ricodificato in H.264 (primo della lista) con audio stereo.
+  local plan = stream_plan(ms)
   local url = string.format(
     "%s/Videos/%s/master.m3u8?ApiKey=%s&MediaSourceId=%s&DeviceId=%s&PlaySessionId=%s"
-      .. "&VideoCodec=" .. codecs .. "&AudioCodec=aac,ac3,eac3,mp3"
+      .. "&VideoCodec=" .. plan.codecs .. "&AudioCodec=aac,ac3,eac3,mp3"
       .. "&AllowVideoStreamCopy=true&AllowAudioStreamCopy=true"
       -- Senza un bitrate Jellyfin ne assume uno minimo: dichiarava 256 kbit/s
       -- e, quando doveva convertire, scalava un 4K a 416×234.
-      .. "&VideoBitrate=" .. bitrate .. "&MaxStreamingBitrate=" .. bitrate
-      .. "&TranscodingMaxAudioChannels=" .. channels
+      .. "&VideoBitrate=" .. plan.bitrate .. "&MaxStreamingBitrate=" .. plan.bitrate
+      .. "&TranscodingMaxAudioChannels=" .. plan.channels
       -- HDR copiato com'è: senza, Jellyfin converte ogni HDR in SDR (tone
       -- mapping), il lavoro più pesante che possa fare.
-      .. "&hevc-videorangetype=SDR,HDR10,HDR10Plus,HLG,DOVIWithHDR10,DOVIWithHLG,DOVIWithSDR"
+      .. "&hevc-videorangetype=" .. plan.ranges
       .. "&SegmentContainer=mp4&BreakOnNonKeyFrames=false&SubtitleMethod=Hls",
     jf_play_base(), item_id, jf_key(), (ms and ms.Id) or item_id, session, session)
+  if plan.max_height then url = url .. "&MaxHeight=" .. math.floor(plan.max_height) end
   if audio_index then url = url .. "&AudioStreamIndex=" .. audio_index end
   if sub_index then url = url .. "&SubtitleStreamIndex=" .. sub_index end
   return url

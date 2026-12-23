@@ -28,15 +28,35 @@ function jf_play_base()
   return jf_base()
 end
 
+-- Impostazione in Mbit/s → bit/s; "" = predefinito, <= 0 = nessun tetto.
+local function setting_bps(key, default_mbps)
+  local raw = mycelium.context.get_global_setting(key) or ""
+  local mbps = raw == "" and default_mbps or tonumber((raw:gsub(",", ".")))
+  if not mbps or mbps <= 0 then return 0 end
+  return math.floor(mbps * 1000000)
+end
+
 -- jf_remote_max_bps() → bitrate massimo per un dispositivo fuori casa, 0 se
 -- nessun limite (in casa, o impostazione a 0).
 function jf_remote_max_bps()
   if not jf_client_remote() then return 0 end
-  local raw = mycelium.context.get_global_setting("remote_max_mbps") or ""
-  local mbps = tonumber((raw:gsub(",", "."))) or 8
-  if raw == "" then mbps = 8 end
-  if mbps <= 0 then return 0 end
-  return math.floor(mbps * 1000000)
+  return setting_bps("remote_max_mbps", 8)
+end
+
+-- jf_home_max_bps() → tetto in casa per i dispositivi che non dicono cosa
+-- sanno riprodurre (jf_caps() nil); 0 = qualità originale.
+function jf_home_max_bps()
+  if jf_client_remote() or jf_caps() then return 0 end
+  return setting_bps("home_max_mbps", 0)
+end
+
+-- jf_caps() → { hdr, hevc, max_height } del dispositivo, nil se non lo dice
+-- (app vecchie, core senza client_caps).
+function jf_caps()
+  local f = mycelium.context.client_caps
+  if type(f) ~= "function" then return nil end
+  local c = f()
+  return type(c) == "table" and c or nil
 end
 
 function jf_key()

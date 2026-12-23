@@ -25,7 +25,21 @@ Then, in the plugin's settings:
 | URL server Jellyfin in casa | e.g. `http://192.168.1.10:8096` |
 | API Key | Jellyfin dashboard → API Keys → + |
 | URL da fuori casa (optional) | the address devices outside home reach Jellyfin at, e.g. `https://jellyfin.<tailnet>.ts.net` |
+| Bitrate massimo in casa | Mbit/s for devices at home that don't say what they can play (older apps); default `0` = original |
 | Bitrate massimo fuori casa | Mbit/s for devices outside home, default 8; `0` = original quality |
+
+### Tailored to each device
+
+Pileus tells Mycelium what each device can show (`x-client-caps`: HDR
+screen, hardware HEVC, screen height), and the plugin reads it
+(`mycelium.context.client_caps()`). The original file is copied only where
+it can be shown; otherwise Jellyfin re-encodes it for that device: HDR to
+SDR with tone mapping, down to the screen's height, H.264 where HEVC isn't
+decoded in hardware, at a bitrate fit for the resulting resolution. A 4K HDR
+TV keeps the original, a PC with an ordinary screen gets 1080p SDR. The
+source's quality label says so ("2160p HDR · per questo schermo 1080p SDR").
+Devices that say nothing get the original, or the *Bitrate massimo in casa*
+cap if set.
 
 ### Outside home
 
