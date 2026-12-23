@@ -70,3 +70,15 @@ mycelium.context.client_remote = function() return true end
 caps = { hdr = false, hevc = true, max_height = 1080 }
 s = play("dune")
 check(s.quality == "2160p HDR · per questo schermo 1080p SDR · fuori casa max 8 Mbit/s", "fuori casa: " .. s.quality)
+
+-- Audio: il dispositivo dice cosa decodifica; il resto Jellyfin lo converte in AAC.
+mycelium.context.client_remote = function() return false end
+caps = { hdr = false, hevc = true, max_height = 1080, audio = "aac,mp3" }
+s, u = play("dune")
+check(has(u, "AudioCodec=aac,mp3&"), "audio dichiarato: " .. u)
+caps = { hdr = false, hevc = true, max_height = 1080, audio = "aac,ac3,eac3" }
+s, u = play("dune")
+check(has(u, "AudioCodec=aac,ac3,eac3&"), "AC3/E-AC3 dichiarati")
+caps = { hdr = false, hevc = true, max_height = 1080 }
+s, u = play("dune")
+check(has(u, "AudioCodec=aac,ac3,eac3,mp3&"), "audio non dichiarato: tutti")

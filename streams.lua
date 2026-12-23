@@ -129,6 +129,7 @@ function stream_plan(ms)
     ranges = "SDR,HDR10,HDR10Plus,HLG,DOVIWithHDR10,DOVIWithHLG,DOVIWithSDR",
     max_height = nil,
     channels = limit > 0 and 2 or 6,
+    audio = "aac,ac3,eac3,mp3",
   }
   local changes = {}
   if caps then
@@ -141,6 +142,17 @@ function stream_plan(ms)
     if not caps.hevc then
       plan.codecs = "h264"
       if string.lower(tostring(v.Codec or "")) == "hevc" and #changes == 0 then changes[#changes + 1] = "H.264" end
+    end
+    -- Audio: solo i codec che il dispositivo dichiara; un audio fuori lista
+    -- Jellyfin lo converte nel primo (AAC), il video resta com'è.
+    if type(caps.audio) == "string" and caps.audio ~= "" then
+      local ok = {}
+      for name in caps.audio:gmatch("[^,]+") do ok[name] = true end
+      local list = { "aac" }
+      for _, name in ipairs({ "ac3", "eac3", "mp3" }) do
+        if ok[name] then list[#list + 1] = name end
+      end
+      plan.audio = table.concat(list, ",")
     end
     if not caps.hdr then
       plan.ranges = "SDR"
@@ -263,7 +275,7 @@ local function hls_url(item_id, ms, audio_index, sub_index)
   local plan = stream_plan(ms)
   local url = string.format(
     "%s/Videos/%s/master.m3u8?ApiKey=%s&MediaSourceId=%s&DeviceId=%s&PlaySessionId=%s"
-      .. "&VideoCodec=" .. plan.codecs .. "&AudioCodec=aac,ac3,eac3,mp3"
+      .. "&VideoCodec=" .. plan.codecs .. "&AudioCodec=" .. plan.audio
       .. "&AllowVideoStreamCopy=true&AllowAudioStreamCopy=true"
       -- Senza un bitrate Jellyfin ne assume uno minimo: dichiarava 256 kbit/s
       -- e, quando doveva convertire, scalava un 4K a 416×234.
