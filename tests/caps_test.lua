@@ -41,6 +41,7 @@ s, u = play("dune")
 check(s.quality == "2160p HDR · per questo schermo 1080p SDR", "PC: " .. s.quality)
 check(has(u, "hevc-videorangetype=SDR&") and has(u, "MaxHeight=1080"), "PC: SDR e 1080p: " .. u)
 check(has(u, "VideoBitrate=20000000&"), "PC: bitrate da 1080p, non 200 Mbit/s")
+check(has(u, "h264-profile=high,main"), "H.264 dichiarato High, non Baseline")
 
 -- Senza HEVC in hardware: H.264.
 caps = { hdr = false, hevc = false, max_height = 1080 }

@@ -284,6 +284,10 @@ local function hls_url(item_id, ms, audio_index, sub_index)
       -- HDR copiato com'è: senza, Jellyfin converte ogni HDR in SDR (tone
       -- mapping), il lavoro più pesante che possa fare.
       .. "&hevc-videorangetype=" .. plan.ranges
+      -- Profilo H.264 dichiarato nella playlist: senza, Jellyfin scrive
+      -- Baseline (avc1.424029) anche per quello che la GPU codifica in High,
+      -- e il lettore di Vega scarta la variante (Shaka 4032).
+      .. "&h264-profile=high,main"
       .. "&SegmentContainer=mp4&BreakOnNonKeyFrames=false&SubtitleMethod=Hls",
     jf_play_base(), item_id, jf_key(), (ms and ms.Id) or item_id, session, session)
   if plan.max_height then url = url .. "&MaxHeight=" .. math.floor(plan.max_height) end
