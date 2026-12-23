@@ -6,6 +6,39 @@ function jf_base()
   return (string.gsub(url, "/+$", ""))
 end
 
+-- jf_client_remote() → true se il dispositivo di questa chiamata è fuori
+-- casa (raggiunge mycelium dalla tailnet). Con un core che non lo sa dire,
+-- sempre false: tutto come in casa.
+function jf_client_remote()
+  local f = mycelium.context.client_remote
+  return type(f) == "function" and f() == true
+end
+
+-- jf_play_base() → indirizzo di Jellyfin da dare al player: quello da fuori
+-- casa (impostazione jellyfin_remote_url) se il dispositivo è fuori casa e
+-- l'indirizzo c'è, altrimenti quello di casa. Le chiamate API del plugin e
+-- le copertine partono dal server e usano sempre jf_base().
+function jf_play_base()
+  if jf_client_remote() then
+    local remote = mycelium.context.get_global_setting("jellyfin_remote_url") or ""
+    remote = string.gsub(remote, "%s+", "")
+    remote = string.gsub(remote, "/+$", "")
+    if remote ~= "" then return remote end
+  end
+  return jf_base()
+end
+
+-- jf_remote_max_bps() → bitrate massimo per un dispositivo fuori casa, 0 se
+-- nessun limite (in casa, o impostazione a 0).
+function jf_remote_max_bps()
+  if not jf_client_remote() then return 0 end
+  local raw = mycelium.context.get_global_setting("remote_max_mbps") or ""
+  local mbps = tonumber((raw:gsub(",", "."))) or 8
+  if raw == "" then mbps = 8 end
+  if mbps <= 0 then return 0 end
+  return math.floor(mbps * 1000000)
+end
+
 function jf_key()
   return mycelium.context.get_global_setting("jellyfin_api_key")
 end

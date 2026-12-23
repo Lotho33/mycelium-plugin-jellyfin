@@ -141,6 +141,11 @@ function get_streams(args)
   if #langs == 0 then
     return { { id = media_id .. ":jfhls", label = "Originale", quality = video_quality(ms), is_live = false } }
   end
+  local quality = video_quality(ms)
+  local limit = jf_remote_max_bps()
+  if limit > 0 then
+    quality = quality .. string.format(" · fuori casa max %g Mbit/s", limit / 1000000)
+  end
   local out, seen = {}, {}
   for n, s in ipairs(langs) do
     local label = lang_name(s.Language, "Audio " .. n)
@@ -148,7 +153,7 @@ function get_streams(args)
     seen[label] = true
     out[#out + 1] = {
       id = string.format("%s:jfhls:a%d", media_id, s.Index),
-      label = label, quality = video_quality(ms), is_live = false,
+      label = label, quality = quality, is_live = false,
     }
   end
   return out
@@ -181,19 +186,26 @@ local function hls_url(item_id, ms, audio_index, sub_index)
   -- precedenti dello stesso dispositivo, e due persone sullo stesso titolo
   -- non devono interrompersi a vicenda.
   local session = string.format("pileus-%s-%d-%d", item_id, os.time(), math.random(100000, 999999))
+  -- Fuori casa con un tetto (remote_max_mbps): un file sotto il tetto resta
+  -- copiato, uno sopra Jellyfin lo ricodifica in H.264 (primo della lista)
+  -- con audio stereo. In casa nessun tetto pratico.
+  local limit = jf_remote_max_bps()
+  local bitrate = limit > 0 and limit or MAX_BITRATE
+  local codecs = limit > 0 and "h264,hevc" or "hevc,h264"
+  local channels = limit > 0 and 2 or 6
   local url = string.format(
     "%s/Videos/%s/master.m3u8?ApiKey=%s&MediaSourceId=%s&DeviceId=%s&PlaySessionId=%s"
-      .. "&VideoCodec=hevc,h264&AudioCodec=aac,ac3,eac3,mp3"
+      .. "&VideoCodec=" .. codecs .. "&AudioCodec=aac,ac3,eac3,mp3"
       .. "&AllowVideoStreamCopy=true&AllowAudioStreamCopy=true"
       -- Senza un bitrate Jellyfin ne assume uno minimo: dichiarava 256 kbit/s
       -- e, quando doveva convertire, scalava un 4K a 416×234.
-      .. "&VideoBitrate=" .. MAX_BITRATE .. "&MaxStreamingBitrate=" .. MAX_BITRATE
-      .. "&TranscodingMaxAudioChannels=6"
+      .. "&VideoBitrate=" .. bitrate .. "&MaxStreamingBitrate=" .. bitrate
+      .. "&TranscodingMaxAudioChannels=" .. channels
       -- HDR copiato com'è: senza, Jellyfin converte ogni HDR in SDR (tone
       -- mapping), il lavoro più pesante che possa fare.
       .. "&hevc-videorangetype=SDR,HDR10,HDR10Plus,HLG,DOVIWithHDR10,DOVIWithHLG,DOVIWithSDR"
       .. "&SegmentContainer=mp4&BreakOnNonKeyFrames=false&SubtitleMethod=Hls",
-    jf_base(), item_id, jf_key(), (ms and ms.Id) or item_id, session, session)
+    jf_play_base(), item_id, jf_key(), (ms and ms.Id) or item_id, session, session)
   if audio_index then url = url .. "&AudioStreamIndex=" .. audio_index end
   if sub_index then url = url .. "&SubtitleStreamIndex=" .. sub_index end
   return url

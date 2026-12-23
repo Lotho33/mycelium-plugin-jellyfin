@@ -22,8 +22,40 @@ Then, in the plugin's settings:
 
 | Setting | Value |
 |---|---|
-| URL server Jellyfin | e.g. `http://192.168.1.10:8096` |
+| URL server Jellyfin in casa | e.g. `http://192.168.1.10:8096` |
 | API Key | Jellyfin dashboard → API Keys → + |
+| URL da fuori casa (optional) | the address devices outside home reach Jellyfin at, e.g. `https://jellyfin.<tailnet>.ts.net` |
+| Bitrate massimo fuori casa | Mbit/s for devices outside home, default 8; `0` = original quality |
+
+### Outside home
+
+With Mycelium's remote access (Tailscale) a device outside home reaches
+Mycelium through the tailnet, and Mycelium tells the plugin so
+(`mycelium.context.client_remote()`, Mycelium 2.2 or later). For such a
+device the plugin hands the player the *outside* address and caps the
+bitrate: a file under the cap is still copied as it is, one above it is
+re-encoded by Jellyfin to H.264 with stereo audio (Jellyfin needs working
+hardware transcoding for this to be smooth). The plugin's own requests to
+Jellyfin and the posters always use the home address, since they start from
+the server.
+
+One way to give Jellyfin an outside address without opening anything to the
+internet: a Tailscale container next to Jellyfin in userspace mode with
+`tailscale serve` pointing at it, so only Jellyfin joins the tailnet:
+
+```yaml
+  tailscale-jellyfin:
+    image: tailscale/tailscale:stable
+    hostname: jellyfin
+    environment:
+      - TS_HOSTNAME=jellyfin
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=true
+      - TS_SERVE_CONFIG=/config/serve.json   # {"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://jellyfin:8096"}}}}}
+    volumes:
+      - ./tailscale-jellyfin:/var/lib/tailscale
+      - ./serve.json:/config/serve.json:ro
+```
 
 ## How playback works
 

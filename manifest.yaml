@@ -1,7 +1,7 @@
 id: "jellyfin"
 name: "Jellyfin"
 icon: icon.svg
-version: "1.1.2"
+version: "1.2.0"
 author: "dev"
 description: "Libreria personale da un server Jellyfin (API key ufficiale, nessuno scraping)"
 direct_egress: true # server sulla LAN dell'operatore: uscita diretta, mai via VPN
@@ -14,9 +14,16 @@ direct_stream: true
 settings:
   global:
     - id: "jellyfin_url"
-      label: "URL server Jellyfin (es. http://192.168.1.10:8096)"
+      label: "URL server Jellyfin in casa (es. http://192.168.1.10:8096)"
       type: "string"
       required: true
+    - id: "jellyfin_remote_url"
+      label: "URL da fuori casa, facoltativo (es. https://jellyfin.<tailnet>.ts.net): lo usano solo i dispositivi fuori casa per guardare"
+      type: "string"
+    - id: "remote_max_mbps"
+      label: "Bitrate massimo fuori casa in Mbit/s (0 = qualità originale): sopra, Jellyfin ricodifica"
+      type: "number"
+      default: "8"
     - id: "jellyfin_api_key"
       label: "API Key (Dashboard → API Keys)"
       type: "password"
